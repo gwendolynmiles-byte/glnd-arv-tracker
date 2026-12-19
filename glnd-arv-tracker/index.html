@@ -38,6 +38,8 @@
   .BUY,.ACQ,.bull{background:#123826;color:var(--up)}
   .SELL,.DISP,.bear{background:#3d1818;color:var(--down)}
   .ps{background:#3a2d10;color:var(--b)}
+  .news{background:#10294a;color:var(--a)}
+  .idle{background:#26303b;color:var(--mute)}
   .err{color:var(--b);font-size:13px}
   .section{margin-top:16px}
   .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
@@ -48,6 +50,24 @@
   .tabs{display:flex;gap:8px;margin:16px 0}
   .tabs button{font-weight:650;padding:8px 20px}
   .pane{display:none}.pane.on{display:block}
+  .cols{display:grid;gap:16px;grid-template-columns:1.3fr 1fr}
+  @media(max-width:900px){.cols{grid-template-columns:1fr}}
+  .stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+  input,textarea{background:#0f1318;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;width:100%}
+  textarea{resize:vertical}
+  label.f{display:block;font-size:12px;color:var(--mute);margin-bottom:3px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .rowd{display:grid;grid-template-columns:140px 1fr auto;gap:8px}
+  .pl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;font-size:12px;color:var(--mute)}
+  .pl b{display:block;font-size:15px;color:var(--text)}
+  .saved{font-size:12px;margin-left:10px;color:var(--up)}
+  .saved.warn{color:var(--b)}
+  .banner{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#3a2d10;border:1px solid var(--b);color:var(--b);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-weight:600}
+  .bar{height:8px;border-radius:99px;background:#3d1818;overflow:hidden;margin:6px 0 10px}
+  .bar i{display:block;height:100%;background:var(--up)}
+  .x{padding:0 8px;border-radius:6px}
+  #tip{position:fixed;display:none;pointer-events:none;background:#000d;border:1px solid var(--line);color:var(--text);font-size:12px;padding:5px 8px;border-radius:6px;max-width:300px;z-index:9}
+  .cad{font-size:20px;font-weight:600;color:var(--mute);margin-left:16px}
 </style>
 </head>
 <body>
@@ -56,10 +76,11 @@
     <h1>GLND + ARV Tracker</h1>
     <div class="sub" id="updated">Loading…</div>
   </div>
-  <div style="display:flex;gap:10px;align-items:center"><div class="ranges" id="cmpRanges"></div><button id="refresh">Refresh now</button></div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button id="notif" style="display:none">🔔 Allow pop-up alerts</button><div class="ranges" id="cmpRanges"></div><button id="refresh">Refresh now</button></div>
 </header>
 <main>
-  
+  <div id="alerts"></div>
+
   <div class="card section">
     <h2>Side by side: % change over the selected range</h2>
     <div class="chartbox" style="height:260px"><canvas id="cmp"></canvas></div>
@@ -69,37 +90,89 @@
   <div class="tabs" id="tabs"></div>
   <div id="stocks"></div>
 </main>
-<footer>Data from Yahoo Finance, SEC EDGAR, ASX, Google News and Stocktwits. Prices may be delayed. Information only, not financial advice.</footer>
+<div id="tip"></div>
+<footer>Data from Yahoo Finance, SEC EDGAR, ASX, Google News and Stocktwits. Prices may be delayed. Information only, not financial advice.<br>Your positions, alerts, notes and key dates are saved in this browser only (not shared between devices).</footer>
 
 <script>
 const STOCKS = [
-  { key:'GLND', yahoo:'GLND',   name:'Greenland Energy (Nasdaq: GLND)', color:'#5aa9ff', cur:'US$',
+  { key:'GLND', yahoo:'GLND',   name:'Greenland Energy (Nasdaq: GLND)', color:'#5aa9ff', cur:'US$', fx:'USDCAD=X',
     links:[['Yahoo','https://finance.yahoo.com/quote/GLND'],['SEC filings','https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=2093507&type=4'],['Stocktwits','https://stocktwits.com/symbol/GLND']] },
-  { key:'ARV',  yahoo:'ARV.AX', name:'Artemis Resources (ASX: ARV)',    color:'#f0b04a', cur:'A$',
+  { key:'ARV',  yahoo:'ARV.AX', name:'Artemis Resources (ASX: ARV)',    color:'#f0b04a', cur:'A$', fx:'AUDCAD=X',
     links:[['Yahoo','https://finance.yahoo.com/quote/ARV.AX'],['ASX page','https://www.asx.com.au/markets/trade-our-cash-market/overview/equities/ARV'],['HotCopper forum','https://hotcopper.com.au/asx/arv/'],['Stocktwits','https://stocktwits.com/symbol/ARTTF']] },
 ];
 const RANGES = [['1d','1D'],['5d','5D'],['1mo','1M'],['6mo','6M'],['1y','1Y']];
 let range = '5d';
 const charts = {};
+const quoteData = {}, panelData = {}, avgVol = {}, fxCache = {};
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ago = (t) => { if(!t) return ''; const m=Math.round((Date.now()-t)/60000); if(m<60) return m+'m ago'; if(m<1440) return Math.round(m/60)+'h ago'; return Math.round(m/1440)+'d ago'; };
 const fmtP = (v, d) => v==null ? '–' : (v<0.1 ? v.toFixed(4) : v.toFixed(d ?? 2));
 const fmtN = (v) => v==null ? '–' : v>=1e6 ? (v/1e6).toFixed(2)+'M' : v>=1e3 ? (v/1e3).toFixed(1)+'K' : String(v);
+const money = (cur, v) => (v<0?'-':'')+cur+Math.abs(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const num = (s) => { const n=parseFloat(String(s||'').replace(/[^0-9.\-]/g,'')); return isFinite(n)?n:0; };
 async function api(path){ const r = await fetch(path); const j = await r.json(); if(!r.ok||j.error) throw new Error(j.error||r.status); return j; }
 
-// layout
+// ---------- saved settings (positions, alerts, notes, key dates) ----------
+const KEY = 'tracker.v1';
+let store = {};
+try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch(e) { store = {}; }
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(store)); return true; } catch(e) { return false; } }
+function st(k){ if(!store[k]) store[k] = {}; if(!store[k].dates) store[k].dates = []; return store[k]; }
+function flash(id, msg, warn){ const el=$('#'+id); if(!el) return; el.textContent=msg; el.className='saved'+(warn?' warn':''); }
+
+// ---------- layout ----------
 $('#tabs').innerHTML = STOCKS.map((s,i)=>`<button data-k="${s.key}" class="${i===0?'on':''}"><span class="dot" style="background:${s.color}"></span>${s.key}</button>`).join('');
 
 $('#stocks').innerHTML = STOCKS.map((s,i)=>`
   <div class="pane ${i===0?'on':''}" id="pane-${s.key}">
-    <div class="card" id="q-${s.key}">
-      <div class="tick"><div class="name"><span class="dot" style="background:${s.color}"></span>${s.name}</div><div class="meta" id="mt-${s.key}"></div></div>
-      <div class="tick"><div class="price" id="p-${s.key}">–</div><div class="chg" id="c-${s.key}"></div></div>
-      <div class="stats" id="st-${s.key}"></div>
-      <div class="chartbox"><canvas id="ch-${s.key}"></canvas></div>
-      <div class="links">${s.links.map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}</div>
+    <div class="cols">
+      <div class="card" id="q-${s.key}">
+        <div class="tick"><div class="name"><span class="dot" style="background:${s.color}"></span>${s.name}</div><div class="meta" id="mt-${s.key}"></div></div>
+        <div class="tick"><div class="price"><span id="p-${s.key}">–</span><span class="cad" id="pc-${s.key}"></span></div><div class="chg" id="c-${s.key}"></div></div>
+        <div class="meta" id="fx-${s.key}"></div>
+        <div class="stats" id="st-${s.key}"></div>
+        <div class="chartbox"><canvas id="ch-${s.key}"></canvas></div>
+        <div class="meta" style="margin-top:6px"><span class="up">▲</span> insider buy · <span class="down">▼</span> insider sell · <span style="color:#5aa9ff">●</span> news · <span style="color:#f0b04a">◆</span> price-sensitive ASX announcement · hover a marker for details</div>
+        <div class="links">${s.links.map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}</div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <h2>My position</h2>
+          <div class="row2">
+            <div><label class="f" for="sh-${s.key}">Shares I own</label><input id="sh-${s.key}" inputmode="decimal" placeholder="0"></div>
+            <div><label class="f" for="co-${s.key}">Average price I paid (${s.cur})</label><input id="co-${s.key}" inputmode="decimal" placeholder="0.00"></div>
+          </div>
+          <div style="margin-top:10px"><button id="sv-${s.key}">Save position</button><span class="saved" id="svm-${s.key}"></span></div>
+          <div class="pl" id="pl-${s.key}"></div>
+        </div>
+        <div class="card">
+          <h2>Price alerts</h2>
+          <div class="row2">
+            <div><label class="f" for="ab-${s.key}">Tell me if it goes ABOVE (${s.cur})</label><input id="ab-${s.key}" inputmode="decimal" placeholder="none"></div>
+            <div><label class="f" for="be-${s.key}">Tell me if it goes BELOW (${s.cur})</label><input id="be-${s.key}" inputmode="decimal" placeholder="none"></div>
+          </div>
+          <div style="margin-top:10px"><button id="sa-${s.key}">Save alerts</button><span class="saved" id="sam-${s.key}"></span></div>
+          <div class="meta" style="margin-top:6px">Alerts are checked each time the page refreshes, so keep this page open to get them.</div>
+        </div>
+      </div>
     </div>
+
+    <div class="cols section">
+      <div class="card"><h2>Timeline: everything, newest first</h2><div id="tl-${s.key}"><div class="meta">Loading…</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <h2>Key dates</h2>
+          <div class="rowd"><input type="date" id="kd-${s.key}" aria-label="Date"><input id="kl-${s.key}" placeholder="What happens? e.g. Merger vote" aria-label="Label"><button id="ka-${s.key}">Add</button></div>
+          <ul class="list" id="kdl-${s.key}" style="margin-top:8px;max-height:220px"></ul>
+        </div>
+        <div class="card">
+          <h2>My notes <span class="saved" id="ntm-${s.key}"></span></h2>
+          <textarea id="nt-${s.key}" rows="5" placeholder="Why I own it, what I'm watching, my plan…"></textarea>
+        </div>
+      </div>
+    </div>
+
     <div class="grid section">
       <div class="card"><h2>Buys & sells</h2><div id="in-${s.key}">Loading…</div></div>
       <div class="card"><h2>Latest news</h2><div id="nw-${s.key}">Loading…</div></div>
@@ -107,52 +180,169 @@ $('#stocks').innerHTML = STOCKS.map((s,i)=>`
     <div class="card section"><h2>Message board chatter</h2><div id="ct-${s.key}">Loading…</div></div>
   </div>`).join('');
 
-$('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{
-  $('#tabs').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
-  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+b.dataset.k));
+STOCKS.forEach(s=>{ panelData[s.key] = {trades:[], news:[], ann:[], notices:[]}; });
+
+$('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>showTab(b.dataset.k));
+function showTab(k){
+  $('#tabs').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.k===k));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+k));
   Object.values(charts).forEach(c=>c.resize());
-});
+  if(!store.ui) store.ui = {}; store.ui.tab = k; save();
+}
+if(store.ui && store.ui.tab && STOCKS.some(s=>s.key===store.ui.tab)) showTab(store.ui.tab);
 
 function rangeButtons(el){
   el.innerHTML = RANGES.map(r=>`<button data-r="${r[0]}" class="${r[0]===range?'on':''}">${r[1]}</button>`).join('');
   el.querySelectorAll('button').forEach(b=>b.onclick=()=>{range=b.dataset.r; document.querySelectorAll('.ranges').forEach(rangeButtons); loadQuotes();});
 }
 document.querySelectorAll('.ranges').forEach(rangeButtons);
-// per-stock range bars not needed; one shared bar above the comparison
 
-const quoteData = {};
+// ---------- my position ----------
+function renderPL(k){
+  const s = STOCKS.find(x=>x.key===k), q = quoteData[k];
+  const shares = num($('#sh-'+k).value), cost = num($('#co-'+k).value), el = $('#pl-'+k), fxr = (fxCache[s.fx]||{}).rate;
+  if(!(shares>0)){ el.innerHTML = '<div class="meta" style="grid-column:1/-1">Type how many shares you own and your average price, then press Save. You can change them any time.</div>'; return; }
+  if(!q || q.price==null){ el.innerHTML = '<div class="meta" style="grid-column:1/-1">Waiting for a price…</div>'; return; }
+  const value = shares*q.price, paid = shares*cost, pl = value-paid, pct = paid>0 ? pl/paid*100 : null, c = pl>=0?'up':'down';
+  el.innerHTML = `<div>Worth now<b>${money(s.cur,value)}</b>${fxr?money('CAD$',value*fxr):''}</div><div>You paid<b>${paid>0?money(s.cur,paid):'–'}</b></div><div>Gain / loss<b class="${c}">${paid>0?(pl>=0?'+':'')+money(s.cur,pl)+(pct!=null?' ('+(pl>=0?'+':'')+pct.toFixed(1)+'%)':''):'–'}</b></div>`;
+}
+STOCKS.forEach(s=>{
+  const k=s.key, d=st(k);
+  $('#sh-'+k).value = d.shares ?? ''; $('#co-'+k).value = d.cost ?? '';
+  $('#ab-'+k).value = d.above ?? ''; $('#be-'+k).value = d.below ?? '';
+  $('#nt-'+k).value = d.notes ?? '';
+  const dirty = ()=>{ flash('svm-'+k,'not saved yet',true); renderPL(k); };
+  $('#sh-'+k).oninput = dirty; $('#co-'+k).oninput = dirty;
+  const savePos = ()=>{ d.shares = num($('#sh-'+k).value) || null; d.cost = num($('#co-'+k).value) || null; flash('svm-'+k, save()?'Saved ✓':'Could not save in this browser', !storageOK()); renderPL(k); };
+  $('#sv-'+k).onclick = savePos;
+  [$('#sh-'+k), $('#co-'+k)].forEach(i=>i.onkeydown=(e)=>{ if(e.key==='Enter') savePos(); });
+  const markAl = ()=>flash('sam-'+k,'not saved yet',true);
+  $('#ab-'+k).oninput = markAl; $('#be-'+k).oninput = markAl;
+  $('#sa-'+k).onclick = ()=>{ d.above = num($('#ab-'+k).value) || null; d.below = num($('#be-'+k).value) || null; d.firedAbove = false; d.firedBelow = false; flash('sam-'+k, save()?'Saved ✓':'Could not save in this browser', !storageOK()); checkAlerts(k); };
+  let nt; $('#nt-'+k).oninput = ()=>{ flash('ntm-'+k,'…'); clearTimeout(nt); nt=setTimeout(()=>{ d.notes = $('#nt-'+k).value; flash('ntm-'+k, save()?'Saved ✓':'Could not save', false); },500); };
+  const addDate = ()=>{ const dv=$('#kd-'+k).value, lb=$('#kl-'+k).value.trim(); if(!dv||!lb) return; d.dates.push({d:dv,l:lb}); save(); $('#kd-'+k).value=''; $('#kl-'+k).value=''; renderDates(k); };
+  $('#ka-'+k).onclick = addDate; $('#kl-'+k).onkeydown=(e)=>{ if(e.key==='Enter') addDate(); };
+  renderPL(k); renderDates(k);
+});
+function storageOK(){ try { localStorage.setItem('tracker.test','1'); localStorage.removeItem('tracker.test'); return true; } catch(e) { return false; } }
+
+// ---------- key dates ----------
+function renderDates(k){
+  const d = st(k), today = new Date(); today.setHours(0,0,0,0);
+  const items = d.dates.map((x,i)=>({x,i,days:Math.round((new Date(x.d+'T00:00:00')-today)/864e5)})).sort((a,b)=>a.x.d.localeCompare(b.x.d));
+  $('#kdl-'+k).innerHTML = items.length ? items.map(o=>{
+    const when = o.days===0?'today':o.days>0?'in '+o.days+' day'+(o.days===1?'':'s'):Math.abs(o.days)+' day'+(o.days===-1?'':'s')+' ago';
+    return `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center${o.days<0?';opacity:.55':''}"><div><b>${esc(o.x.l)}</b><div class="meta">${esc(o.x.d)} · ${when}</div></div><button class="x" data-i="${o.i}" title="Remove">×</button></li>`;
+  }).join('') : '<li class="meta">No dates yet. Add things like a merger vote, earnings or a drill result date.</li>';
+  $('#kdl-'+k).querySelectorAll('button.x').forEach(b=>b.onclick=()=>{ d.dates.splice(+b.dataset.i,1); save(); renderDates(k); });
+}
+
+// ---------- price alerts ----------
+const banners = [];
+let actx = null;
+document.addEventListener('click', ()=>{ try{ actx = actx || new (window.AudioContext||window.webkitAudioContext)(); if(actx.state==='suspended') actx.resume(); }catch(e){} });
+function beep(){ try{ if(!actx) return; const o=actx.createOscillator(), g=actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value=880; g.gain.value=.15; o.start(); o.stop(actx.currentTime+.4); }catch(e){} }
+function renderBanners(){
+  $('#alerts').innerHTML = banners.map((b,i)=>`<div class="banner"><span>🔔 ${esc(b)}</span><button data-i="${i}">Dismiss</button></div>`).join('');
+  $('#alerts').querySelectorAll('button').forEach(b=>b.onclick=()=>{ banners.splice(+b.dataset.i,1); renderBanners(); });
+  document.title = banners.length ? '🔔 '+banners[0]+' · GLND + ARV' : 'GLND + ARV Tracker';
+}
+function fire(s, dir, level, price){
+  const msg = `${s.key} is ${dir} ${money(s.cur,level)} (now ${money(s.cur,price)})`;
+  banners.unshift(msg); renderBanners(); beep();
+  try{ if('Notification' in window && Notification.permission==='granted') new Notification('Stock alert', {body:msg}); }catch(e){}
+}
+function checkAlerts(k){
+  const s = STOCKS.find(x=>x.key===k), q = quoteData[k], d = st(k);
+  if(!q || q.price==null) return;
+  if(d.above>0){ if(q.price>=d.above){ if(!d.firedAbove){ d.firedAbove=true; save(); fire(s,'above',d.above,q.price); } } else if(d.firedAbove){ d.firedAbove=false; save(); } }
+  if(d.below>0){ if(q.price<=d.below){ if(!d.firedBelow){ d.firedBelow=true; save(); fire(s,'below',d.below,q.price); } } else if(d.firedBelow){ d.firedBelow=false; save(); } }
+}
+(function(){ const b=$('#notif'); if(!('Notification' in window) || Notification.permission!=='default') return; b.style.display=''; b.onclick=()=>Notification.requestPermission().then(()=>{ b.style.display='none'; }); })();
+
+// ---------- chart + markers ----------
+function markersFor(k){
+  const d = panelData[k], out = [];
+  d.trades.forEach(t=>{ const tt=Date.parse((t.date||'')+'T15:00:00Z'); if(!tt) return; out.push({t:tt, kind:t.side==='BUY'?'buy':t.side==='SELL'?'sell':'other', label:`${t.side} · ${t.owner}: ${t.shares.toLocaleString()} shares${t.price?' @ '+t.price.toFixed(2):''} (${t.date})`}); });
+  d.news.forEach(n=>{ if(n.time) out.push({t:n.time, kind:'news', label:'News: '+String(n.title).slice(0,100)}); });
+  d.ann.forEach(a=>{ if(a.sensitive && a.time) out.push({t:a.time, kind:'ann', label:'ASX: '+String(a.headline).slice(0,100)}); });
+  return out;
+}
+function tri(ctx,x,y,r,up){ ctx.beginPath(); if(up){ctx.moveTo(x,y-r);ctx.lineTo(x+r,y+r);ctx.lineTo(x-r,y+r);} else {ctx.moveTo(x,y+r);ctx.lineTo(x+r,y-r);ctx.lineTo(x-r,y-r);} ctx.closePath(); ctx.fill(); ctx.stroke(); }
+function diamond(ctx,x,y,r){ ctx.beginPath(); ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath(); ctx.fill(); ctx.stroke(); }
+const markerPlugin = { id:'markers', afterDatasetsDraw(chart){
+  const k = chart.canvas.id.replace('ch-',''), pts = (quoteData[k]||{}).points || [];
+  chart.$mk = []; if(!pts.length || !panelData[k]) return;
+  const xs = chart.scales.x, ys = chart.scales.y, ctx = chart.ctx, first = pts[0].t, last = pts[pts.length-1].t, span = (last-first)/Math.max(pts.length-1,1);
+  markersFor(k).forEach(m=>{
+    if(m.t < first-span || m.t > last+2*864e5) return;
+    let lo=0, hi=pts.length-1; while(lo<hi){ const mid=(lo+hi)>>1; if(pts[mid].t<m.t) lo=mid+1; else hi=mid; }
+    let i=lo; if(i>0 && Math.abs(pts[i-1].t-m.t) < Math.abs(pts[i].t-m.t)) i--;
+    const x = xs.getPixelForValue(i), y = ys.getPixelForValue(pts[i].c); let my = y;
+    ctx.save(); ctx.lineWidth=1.5; ctx.strokeStyle='#0f1318';
+    if(m.kind==='buy'){ ctx.fillStyle='#34c77b'; my=y-11; tri(ctx,x,my,6,true); }
+    else if(m.kind==='sell'){ ctx.fillStyle='#ef5b5b'; my=y-11; tri(ctx,x,my,6,false); }
+    else if(m.kind==='news'){ ctx.fillStyle='#5aa9ff'; ctx.beginPath(); ctx.arc(x,y,4,0,7); ctx.fill(); ctx.stroke(); }
+    else { ctx.fillStyle = m.kind==='ann'?'#f0b04a':'#8a98a8'; diamond(ctx,x,y,6); }
+    ctx.restore(); chart.$mk.push({x, y:my, label:m.label});
+  });
+}};
 function lineChart(id, labels, datasets, opts={}){
   if(charts[id]) charts[id].destroy();
-  charts[id] = new Chart($('#'+id), { type:'line',
+  charts[id] = new Chart($('#'+id), { type:'line', plugins: opts.mark ? [markerPlugin] : [],
     data:{ labels, datasets },
     options:{ responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
+      layout:{ padding:{ top:14 } },
       plugins:{ legend:{display:!!opts.legend, labels:{color:'#8a98a8'}}, tooltip:{callbacks:opts.tip||{}} },
       scales:{ x:{ ticks:{color:'#8a98a8',maxTicksLimit:4,maxRotation:0}, grid:{display:false} }, y:{ ticks:{color:'#8a98a8', callback:opts.yfmt}, grid:{color:'#26303b'} } },
       elements:{ point:{radius:0}, line:{borderWidth:2, tension:.15} } } });
+  if(opts.mark){
+    const cv = $('#'+id), tip = $('#tip');
+    cv.onmousemove = (ev)=>{ const ch=charts[id]; if(!ch||!ch.$mk) return; const r=cv.getBoundingClientRect(), x=ev.clientX-r.left, y=ev.clientY-r.top; let best=null, bd=12; ch.$mk.forEach(m=>{ const dd=Math.hypot(m.x-x,m.y-y); if(dd<bd){bd=dd;best=m;} }); if(best){ tip.textContent=best.label; tip.style.display='block'; tip.style.left=Math.min(ev.clientX+12,window.innerWidth-320)+'px'; tip.style.top=(ev.clientY+14)+'px'; } else tip.style.display='none'; };
+    cv.onmouseleave = ()=>{ tip.style.display='none'; };
+  }
 }
 function label(t){ const d=new Date(t); return range==='1d'||range==='5d' ? d.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : d.toLocaleDateString([], {month:'short',day:'numeric',year:range==='1y'?'2-digit':undefined}); }
+function redrawMarkers(k){ const c = charts['ch-'+k]; if(c) c.draw(); }
 
+// ---------- prices ----------
+async function ensureAvg(s){
+  const a = avgVol[s.key]; if(a && Date.now()-a.at < 18e5) return;
+  try{ const q = await api(`/api/quote?sym=${encodeURIComponent(s.yahoo)}&range=1mo`); const v = q.points.slice(0,-1).map(p=>p.v).filter(x=>x>0); if(v.length>=5) avgVol[s.key] = {avg:v.reduce((x,y)=>x+y,0)/v.length, at:Date.now()}; }catch(e){}
+}
+async function getFx(s){
+  const c = fxCache[s.fx]; if(c && Date.now()-c.at < 6e5) return c.rate;
+  try{ const q = await api('/api/quote?sym='+encodeURIComponent(s.fx)+'&range=1d'); if(q.price>0){ fxCache[s.fx] = {rate:q.price, at:Date.now()}; return q.price; } }catch(e){}
+  return c ? c.rate : null;
+}
 async function loadQuotes(){
   await Promise.all(STOCKS.map(async s=>{
     try{
-      const q = await api(`/api/quote?sym=${encodeURIComponent(s.yahoo)}&range=${range}`);
-      quoteData[s.key]=q;
+      const k = s.key, q = await api(`/api/quote?sym=${encodeURIComponent(s.yahoo)}&range=${range}`);
+      quoteData[k]=q;
+      await ensureAvg(s);
       const chg = q.price - q.prevClose, pct = q.prevClose ? chg/q.prevClose*100 : 0;
-      $('#p-'+s.key).textContent = s.cur + fmtP(q.price);
-      const c = $('#c-'+s.key); c.textContent = `${chg>=0?'+':''}${fmtP(chg)} (${pct>=0?'+':''}${pct.toFixed(2)}%)`; c.className='chg '+(chg>=0?'up':'down');
-      $('#mt-'+s.key).textContent = q.marketTime ? 'last trade '+ago(q.marketTime) : '';
-      $('#st-'+s.key).innerHTML = [['Day high',fmtP(q.dayHigh)],['Day low',fmtP(q.dayLow)],['Volume',fmtN(q.volume)],['52-wk range',fmtP(q.low52)+' – '+fmtP(q.high52)]].map(x=>`<div>${x[0]}<b>${x[1]}</b></div>`).join('');
-      lineChart('ch-'+s.key, q.points.map(p=>label(p.t)), [{ data:q.points.map(p=>p.c), borderColor:s.color, backgroundColor:s.color+'22', fill:true }], {yfmt:v=>fmtP(v)});
+      $('#p-'+k).textContent = s.cur + fmtP(q.price);
+      const rate = await getFx(s);
+      $('#pc-'+k).textContent = rate ? 'CAD$' + fmtP(q.price*rate) : '';
+      $('#fx-'+k).textContent = rate ? '1 '+s.cur+' = CAD$'+rate.toFixed(4)+' · exchange rate, updates with the page' : '';
+      const c = $('#c-'+k); c.textContent = `${chg>=0?'+':''}${fmtP(chg)} (${pct>=0?'+':''}${pct.toFixed(2)}%)`; c.className='chg '+(chg>=0?'up':'down');
+      const live = q.marketTime && (Date.now()-q.marketTime) < 20*60000;
+      $('#mt-'+k).innerHTML = (live?'<span class="tag BUY">LIVE</span>':'<span class="tag idle">NO RECENT TRADES</span>') + (q.marketTime ? 'last trade '+ago(q.marketTime) : '');
+      const av = avgVol[k], ratio = av && q.volume ? q.volume/av.avg : null;
+      const volCell = fmtN(q.volume) + (ratio ? ` <span class="tag ${ratio>=2?'ps':'idle'}" style="margin:0">${ratio.toFixed(1)}× avg${ratio>=2?' · spike':''}</span>` : '');
+      $('#st-'+k).innerHTML = [['Day high',fmtP(q.dayHigh)],['Day low',fmtP(q.dayLow)],['Volume',volCell],['52-wk range',fmtP(q.low52)+' – '+fmtP(q.high52)]].map(x=>`<div>${x[0]}<b>${x[1]}</b></div>`).join('');
+      lineChart('ch-'+k, q.points.map(p=>label(p.t)), [{ data:q.points.map(p=>p.c), borderColor:s.color, backgroundColor:s.color+'22', fill:true }], {yfmt:v=>fmtP(v), mark:true});
+      renderPL(k); checkAlerts(k);
     }catch(e){ $('#p-'+s.key).textContent='–'; $('#st-'+s.key).innerHTML=`<div class="err" style="grid-column:1/-1">Price feed unavailable: ${esc(e.message)}</div>`; }
   }));
   drawCompare();
 }
 function drawCompare(){
-  const sets=[]; let labels=[];
+  const sets=[];
   STOCKS.forEach(s=>{ const q=quoteData[s.key]; if(!q||!q.points.length) return;
     const base=q.points[0].c; sets.push({label:s.key, color:s.color, pts:q.points.map(p=>({t:p.t,y:(p.c/base-1)*100}))}); });
   if(!sets.length) return;
-  // each stock keeps its own timestamps; plot on a time-index scale using a shared scatter-like line
   if(charts.cmp) charts.cmp.destroy();
   charts.cmp = new Chart($('#cmp'), { type:'line',
     data:{ datasets: sets.map(s=>({label:s.label, data:s.pts.map(p=>({x:p.t,y:p.y})), borderColor:s.color, borderWidth:2, tension:.15, pointRadius:0})) },
@@ -161,29 +351,53 @@ function drawCompare(){
       scales:{ x:{type:'linear', ticks:{color:'#8a98a8',maxTicksLimit:6,callback:v=>new Date(v).toLocaleDateString([],{month:'short',day:'numeric'})}, grid:{display:false}}, y:{ticks:{color:'#8a98a8',callback:v=>v+'%'},grid:{color:'#26303b'}} } } });
 }
 
+// ---------- panels ----------
+function insiderSummary(k, d){
+  if(k==='GLND'){
+    const now = Date.now(), win = (days)=>{ let buy=0, sell=0; d.trades.forEach(t=>{ const tt=Date.parse((t.date||'')+'T12:00:00Z'); if(!tt || (days && now-tt>days*864e5)) return; if(t.side==='BUY') buy+=t.shares; else if(t.side==='SELL') sell+=t.shares; }); return {buy,sell}; };
+    const cell = (lab,w)=>{ const net=w.buy-w.sell; return `<div>${lab}<b class="${net>0?'up':net<0?'down':''}">${net>0?'+':''}${net.toLocaleString()} shares</b>bought ${w.buy.toLocaleString()} · sold ${w.sell.toLocaleString()}</div>`; };
+    return `<div class="meta">Net insider buying (+) or selling (−)</div><div class="pl" style="margin:6px 0 12px">${cell('Last 30 days',win(30))}${cell('Last 90 days',win(90))}${cell('All listed below',win(0))}</div>`;
+  }
+  return `<div class="meta" style="margin-bottom:8px">${d.directorNotices.length} director / substantial-holder notice${d.directorNotices.length===1?'':'s'} among the latest ${d.announcements.length} ASX announcements.</div>`;
+}
 function insiderHTML(s,d){
+  const sum = insiderSummary(s.key, d);
   if(s.key==='GLND'){
     if(!d.trades.length) return `<div class="meta">No recent Form 4 trades found.</div><div class="links"><a href="${d.moreUrl}" target="_blank">All SEC filings</a></div>`;
-    return `<ul class="list">${d.trades.map(t=>`<li><span class="tag ${t.side}">${t.side}</span><b>${esc(t.owner)}</b> <span class="meta">${esc(t.role)}</span><br>
+    return sum + `<ul class="list">${d.trades.map(t=>`<li><span class="tag ${t.side}">${t.side}</span><b>${esc(t.owner)}</b> <span class="meta">${esc(t.role)}</span><br>
       ${t.shares.toLocaleString()} shares @ US$${t.price?t.price.toFixed(2):'–'}${t.price?` = US$${Math.round(t.shares*t.price).toLocaleString()}`:''}
       <div class="meta">traded ${esc(t.date)} · filed ${esc(t.filed)} · holds ${t.after.toLocaleString()} after · <a href="${t.link}" target="_blank">filing</a></div></li>`).join('')}</ul>
       <div class="links"><a href="${d.moreUrl}" target="_blank">All SEC filings</a></div>`;
   }
   const dn=d.directorNotices.length?d.directorNotices:[];
-  return `${dn.length?`<div class="meta" style="margin-bottom:4px">Director / substantial-holder notices</div><ul class="list">${dn.map(a=>`<li><a href="${a.link}" target="_blank">${esc(a.headline)}</a><div class="meta">${a.time?new Date(a.time).toLocaleDateString():''} · ${ago(a.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No director-interest notices in the latest ASX announcements.</div>'}
+  return sum + `${dn.length?`<div class="meta" style="margin-bottom:4px">Director / substantial-holder notices</div><ul class="list">${dn.map(a=>`<li><a href="${a.link}" target="_blank">${esc(a.headline)}</a><div class="meta">${a.time?new Date(a.time).toLocaleDateString():''} · ${ago(a.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No director-interest notices in the latest ASX announcements.</div>'}
     <div class="meta" style="margin:10px 0 4px">Latest ASX announcements</div>
     <ul class="list" style="max-height:220px">${d.announcements.map(a=>`<li>${a.sensitive?'<span class="tag ps">PRICE SENSITIVE</span>':''}<a href="${a.link}" target="_blank">${esc(a.headline)}</a><div class="meta">${ago(a.time)}</div></li>`).join('')}</ul>
     <div class="links"><a href="${d.moreUrl}" target="_blank">ASX company page</a></div>`;
 }
 function newsHTML(d){ return d.items.length?`<ul class="list">${d.items.map(n=>`<li><a href="${n.link}" target="_blank" rel="noopener">${esc(n.title)}</a><div class="meta">${esc(n.source)} · ${ago(n.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No news in the last 30 days.</div>'; }
-function chatHTML(s,d){ return d.messages.length?`<div class="meta" style="margin-bottom:4px">${d.watchers?d.watchers.toLocaleString()+' watching on Stocktwits · ':''}opinions, not facts</div><ul class="list stwrap">${d.messages.map(m=>`<li>${m.sentiment?`<span class="tag ${m.sentiment==='Bullish'?'bull':'bear'}">${esc(m.sentiment)}</span>`:''}${esc(m.body)}<div class="meta">@${esc(m.user)} · ${ago(m.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No recent posts.</div>'; }
+function chatHTML(s,d){
+  if(!d.messages.length) return '<div class="meta">No recent posts.</div>';
+  const tagged = d.messages.filter(m=>m.sentiment), bull = tagged.filter(m=>m.sentiment==='Bullish').length, bear = tagged.length-bull;
+  const mood = tagged.length ? `<div class="meta">Mood of the last ${d.messages.length} posts: <b class="up">${bull} bullish</b> · <b class="down">${bear} bearish</b> · ${d.messages.length-tagged.length} not tagged</div><div class="bar"><i style="width:${bull/tagged.length*100}%"></i></div>` : '';
+  return mood + `<div class="meta" style="margin-bottom:4px">${d.watchers?d.watchers.toLocaleString()+' watching on Stocktwits · ':''}opinions, not facts</div><ul class="list stwrap">${d.messages.map(m=>`<li>${m.sentiment?`<span class="tag ${m.sentiment==='Bullish'?'bull':'bear'}">${esc(m.sentiment)}</span>`:''}${esc(m.body)}<div class="meta">@${esc(m.user)} · ${ago(m.time)}</div></li>`).join('')}</ul>`;
+}
+function renderTimeline(k){
+  const d = panelData[k], items = [];
+  d.trades.forEach(t=>{ const tt=Date.parse((t.date||'')+'T12:00:00Z')||0; items.push({t:tt, tag:t.side, cls:t.side, text:`${t.owner} ${t.side==='BUY'?'bought':t.side==='SELL'?'sold':'filed'} ${t.shares.toLocaleString()} shares${t.price?' @ '+t.price.toFixed(2):''}`, link:t.link, meta:'insider filing'}); });
+  d.news.forEach(n=>items.push({t:n.time||0, tag:'NEWS', cls:'news', text:n.title, link:n.link, meta:n.source}));
+  d.ann.forEach(a=>items.push({t:a.time||0, tag:a.sensitive?'PRICE SENSITIVE':'ASX', cls:a.sensitive?'ps':'idle', text:a.headline, link:a.link, meta:'ASX announcement'}));
+  items.sort((a,b)=>b.t-a.t);
+  $('#tl-'+k).innerHTML = items.length ? `<ul class="list" style="max-height:520px">${items.slice(0,40).map(i=>`<li><span class="tag ${i.cls}">${esc(i.tag)}</span><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.text)}</a><div class="meta">${esc(i.meta)} · ${i.t?new Date(i.t).toLocaleDateString()+' · '+ago(i.t):''}</div></li>`).join('')}</ul>` : '<div class="meta">Nothing yet…</div>';
+}
+function panelDone(k){ renderTimeline(k); redrawMarkers(k); }
 
 async function loadPanels(){
-  await Promise.all(STOCKS.flatMap(s=>[
-    api('/api/insiders?sym='+s.key).then(d=>$('#in-'+s.key).innerHTML=insiderHTML(s,d)).catch(e=>$('#in-'+s.key).innerHTML=`<div class="err">Feed unavailable (${esc(e.message)}). Use the links above.</div>`),
-    api('/api/news?sym='+s.key).then(d=>$('#nw-'+s.key).innerHTML=newsHTML(d)).catch(e=>$('#nw-'+s.key).innerHTML=`<div class="err">News unavailable (${esc(e.message)})</div>`),
-    api('/api/chatter?sym='+s.key).then(d=>$('#ct-'+s.key).innerHTML=chatHTML(s,d)).catch(e=>$('#ct-'+s.key).innerHTML=`<div class="err">Chatter unavailable (${esc(e.message)}). Try the forum links on the price card.</div>`),
-  ]));
+  await Promise.all(STOCKS.flatMap(s=>{ const k=s.key; return [
+    api('/api/insiders?sym='+k).then(d=>{ panelData[k].trades=d.trades||[]; panelData[k].ann=d.announcements||[]; panelData[k].notices=d.directorNotices||[]; $('#in-'+k).innerHTML=insiderHTML(s,d); panelDone(k); }).catch(e=>$('#in-'+k).innerHTML=`<div class="err">Feed unavailable (${esc(e.message)}). Use the links on the price card.</div>`),
+    api('/api/news?sym='+k).then(d=>{ panelData[k].news=d.items||[]; $('#nw-'+k).innerHTML=newsHTML(d); panelDone(k); }).catch(e=>$('#nw-'+k).innerHTML=`<div class="err">News unavailable (${esc(e.message)})</div>`),
+    api('/api/chatter?sym='+k).then(d=>$('#ct-'+k).innerHTML=chatHTML(s,d)).catch(e=>$('#ct-'+k).innerHTML=`<div class="err">Chatter unavailable (${esc(e.message)}). Try the forum links on the price card.</div>`),
+  ]; }));
 }
 async function loadAll(){ $('#updated').textContent='Updating…'; await Promise.all([loadQuotes(), loadPanels()]); $('#updated').textContent='Updated '+new Date().toLocaleTimeString()+' · auto-refreshes every 2 minutes'; }
 $('#refresh').onclick=loadAll;
