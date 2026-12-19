@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GLND + ARV Tracker</title>
+<script src="/chart.umd.js"></script>
+<style>
+  :root{--bg:#0f1318;--card:#171d25;--line:#26303b;--text:#e8edf2;--mute:#8a98a8;--up:#34c77b;--down:#ef5b5b;--a:#5aa9ff;--b:#f0b04a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+  h1{font-size:18px;margin:0}
+  .sub{color:var(--mute);font-size:13px}
+  button{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;font:inherit}
+  button.on{border-color:var(--a);color:var(--a)}
+  main{padding:16px 20px;max-width:1300px;margin:auto}
+  .grid{display:grid;gap:16px;grid-template-columns:1fr 1fr}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+  .card h2{font-size:14px;margin:0 0 10px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+  .tick{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .name{font-size:16px;font-weight:650}
+  .price{font-size:30px;font-weight:700}
+  .chg{font-size:15px;font-weight:600}
+  .up{color:var(--up)}.down{color:var(--down)}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0;font-size:12px;color:var(--mute)}
+  .stats b{display:block;color:var(--text);font-size:13px}
+  .ranges{display:flex;gap:6px;margin:6px 0}
+  .chartbox{height:210px;position:relative}
+  .list{list-style:none;margin:0;padding:0;max-height:380px;overflow:auto}
+  .list li{padding:9px 0;border-bottom:1px solid var(--line)}
+  .list li:last-child{border:0}
+  .list a{color:var(--text);text-decoration:none}
+  .list a:hover{color:var(--a)}
+  .meta{color:var(--mute);font-size:12px}.meta a{color:var(--a)}
+  .tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;margin-right:6px}
+  .BUY,.ACQ,.bull{background:#123826;color:var(--up)}
+  .SELL,.DISP,.bear{background:#3d1818;color:var(--down)}
+  .ps{background:#3a2d10;color:var(--b)}
+  .err{color:var(--b);font-size:13px}
+  .section{margin-top:16px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+  .links{margin-top:10px;font-size:13px}
+  .links a{color:var(--a);margin-right:12px}
+  .stwrap{font-size:14px}
+  footer{color:var(--mute);font-size:12px;padding:20px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>GLND + ARV Tracker</h1>
+    <div class="sub" id="updated">Loading…</div>
+  </div>
+  <div style="display:flex;gap:10px;align-items:center"><div class="ranges" id="cmpRanges"></div><button id="refresh">Refresh now</button></div>
+</header>
+<main>
+  <div class="grid" id="quotes"></div>
+
+  <div class="card section">
+    <h2>Side by side: % change over the selected range</h2>
+    <div class="chartbox" style="height:260px"><canvas id="cmp"></canvas></div>
+    <div class="meta">Both stocks start at 0% so you can compare how each moved, even though one is in US dollars and one is in Australian cents.</div>
+  </div>
+
+  <div class="grid section" id="panels"></div>
+</main>
+<footer>Data from Yahoo Finance, SEC EDGAR, ASX, Google News and Stocktwits. Prices may be delayed. Information only, not financial advice.</footer>
+
+<script>
+const STOCKS = [
+  { key:'GLND', yahoo:'GLND',   name:'Greenland Energy (Nasdaq: GLND)', color:'#5aa9ff', cur:'US$',
+    links:[['Yahoo','https://finance.yahoo.com/quote/GLND'],['SEC filings','https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=2093507&type=4'],['Stocktwits','https://stocktwits.com/symbol/GLND'],['Reddit','https://www.reddit.com/search/?q=GLND']] },
+  { key:'ARV',  yahoo:'ARV.AX', name:'Artemis Resources (ASX: ARV)',    color:'#f0b04a', cur:'A$',
+    links:[['Yahoo','https://finance.yahoo.com/quote/ARV.AX'],['ASX page','https://www.asx.com.au/markets/trade-our-cash-market/overview/equities/ARV'],['HotCopper forum','https://hotcopper.com.au/asx/arv/'],['Stocktwits','https://stocktwits.com/symbol/ARTTF']] },
+];
+const RANGES = [['1d','1D'],['5d','5D'],['1mo','1M'],['6mo','6M'],['1y','1Y']];
+let range = '5d';
+const charts = {};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ago = (t) => { if(!t) return ''; const m=Math.round((Date.now()-t)/60000); if(m<60) return m+'m ago'; if(m<1440) return Math.round(m/60)+'h ago'; return Math.round(m/1440)+'d ago'; };
+const fmtP = (v, d) => v==null ? '–' : (v<0.1 ? v.toFixed(4) : v.toFixed(d ?? 2));
+const fmtN = (v) => v==null ? '–' : v>=1e6 ? (v/1e6).toFixed(2)+'M' : v>=1e3 ? (v/1e3).toFixed(1)+'K' : String(v);
+async function api(path){ const r = await fetch(path); const j = await r.json(); if(!r.ok||j.error) throw new Error(j.error||r.status); return j; }
+
+// layout
+$('#quotes').innerHTML = STOCKS.map(s=>`
+  <div class="card" id="q-${s.key}">
+    <div class="tick"><div class="name"><span class="dot" style="background:${s.color}"></span>${s.name}</div><div class="meta" id="mt-${s.key}"></div></div>
+    <div class="tick"><div class="price" id="p-${s.key}">–</div><div class="chg" id="c-${s.key}"></div></div>
+    <div class="stats" id="st-${s.key}"></div>
+    <div class="chartbox"><canvas id="ch-${s.key}"></canvas></div>
+    <div class="links">${s.links.map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}</div>
+  </div>`).join('');
+
+$('#panels').innerHTML = STOCKS.map(s=>`
+  <div>
+    <div class="card"><h2><span class="dot" style="background:${s.color}"></span>${s.key} · Buys & sells</h2><div id="in-${s.key}">Loading…</div></div>
+    <div class="card section"><h2>${s.key} · Latest news</h2><div id="nw-${s.key}">Loading…</div></div>
+    <div class="card section"><h2>${s.key} · Message board chatter</h2><div id="ct-${s.key}">Loading…</div></div>
+  </div>`).join('');
+
+function rangeButtons(el){
+  el.innerHTML = RANGES.map(r=>`<button data-r="${r[0]}" class="${r[0]===range?'on':''}">${r[1]}</button>`).join('');
+  el.querySelectorAll('button').forEach(b=>b.onclick=()=>{range=b.dataset.r; document.querySelectorAll('.ranges').forEach(rangeButtons); loadQuotes();});
+}
+document.querySelectorAll('.ranges').forEach(rangeButtons);
+// per-stock range bars not needed; one shared bar above the comparison
+
+const quoteData = {};
+function lineChart(id, labels, datasets, opts={}){
+  if(charts[id]) charts[id].destroy();
+  charts[id] = new Chart($('#'+id), { type:'line',
+    data:{ labels, datasets },
+    options:{ responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
+      plugins:{ legend:{display:!!opts.legend, labels:{color:'#8a98a8'}}, tooltip:{callbacks:opts.tip||{}} },
+      scales:{ x:{ ticks:{color:'#8a98a8',maxTicksLimit:4,maxRotation:0}, grid:{display:false} }, y:{ ticks:{color:'#8a98a8', callback:opts.yfmt}, grid:{color:'#26303b'} } },
+      elements:{ point:{radius:0}, line:{borderWidth:2, tension:.15} } } });
+}
+function label(t){ const d=new Date(t); return range==='1d'||range==='5d' ? d.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : d.toLocaleDateString([], {month:'short',day:'numeric',year:range==='1y'?'2-digit':undefined}); }
+
+async function loadQuotes(){
+  await Promise.all(STOCKS.map(async s=>{
+    try{
+      const q = await api(`/api/quote?sym=${encodeURIComponent(s.yahoo)}&range=${range}`);
+      quoteData[s.key]=q;
+      const chg = q.price - q.prevClose, pct = q.prevClose ? chg/q.prevClose*100 : 0;
+      $('#p-'+s.key).textContent = s.cur + fmtP(q.price);
+      const c = $('#c-'+s.key); c.textContent = `${chg>=0?'+':''}${fmtP(chg)} (${pct>=0?'+':''}${pct.toFixed(2)}%)`; c.className='chg '+(chg>=0?'up':'down');
+      $('#mt-'+s.key).textContent = q.marketTime ? 'last trade '+ago(q.marketTime) : '';
+      $('#st-'+s.key).innerHTML = [['Day high',fmtP(q.dayHigh)],['Day low',fmtP(q.dayLow)],['Volume',fmtN(q.volume)],['52-wk range',fmtP(q.low52)+' – '+fmtP(q.high52)]].map(x=>`<div>${x[0]}<b>${x[1]}</b></div>`).join('');
+      lineChart('ch-'+s.key, q.points.map(p=>label(p.t)), [{ data:q.points.map(p=>p.c), borderColor:s.color, backgroundColor:s.color+'22', fill:true }], {yfmt:v=>fmtP(v)});
+    }catch(e){ $('#p-'+s.key).textContent='–'; $('#st-'+s.key).innerHTML=`<div class="err" style="grid-column:1/-1">Price feed unavailable: ${esc(e.message)}</div>`; }
+  }));
+  drawCompare();
+}
+function drawCompare(){
+  const sets=[]; let labels=[];
+  STOCKS.forEach(s=>{ const q=quoteData[s.key]; if(!q||!q.points.length) return;
+    const base=q.points[0].c; sets.push({label:s.key, color:s.color, pts:q.points.map(p=>({t:p.t,y:(p.c/base-1)*100}))}); });
+  if(!sets.length) return;
+  // each stock keeps its own timestamps; plot on a time-index scale using a shared scatter-like line
+  if(charts.cmp) charts.cmp.destroy();
+  charts.cmp = new Chart($('#cmp'), { type:'line',
+    data:{ datasets: sets.map(s=>({label:s.label, data:s.pts.map(p=>({x:p.t,y:p.y})), borderColor:s.color, borderWidth:2, tension:.15, pointRadius:0})) },
+    options:{ responsive:true, maintainAspectRatio:false, animation:false, parsing:false, interaction:{mode:'nearest',axis:'x',intersect:false},
+      plugins:{ legend:{labels:{color:'#8a98a8'}}, tooltip:{callbacks:{title:(it)=>new Date(it[0].parsed.x).toLocaleString(), label:(c)=>`${c.dataset.label}: ${c.parsed.y.toFixed(2)}%`}} },
+      scales:{ x:{type:'linear', ticks:{color:'#8a98a8',maxTicksLimit:6,callback:v=>new Date(v).toLocaleDateString([],{month:'short',day:'numeric'})}, grid:{display:false}}, y:{ticks:{color:'#8a98a8',callback:v=>v+'%'},grid:{color:'#26303b'}} } } });
+}
+
+function insiderHTML(s,d){
+  if(s.key==='GLND'){
+    if(!d.trades.length) return `<div class="meta">No recent Form 4 trades found.</div><div class="links"><a href="${d.moreUrl}" target="_blank">All SEC filings</a></div>`;
+    return `<ul class="list">${d.trades.map(t=>`<li><span class="tag ${t.side}">${t.side}</span><b>${esc(t.owner)}</b> <span class="meta">${esc(t.role)}</span><br>
+      ${t.shares.toLocaleString()} shares @ US$${t.price?t.price.toFixed(2):'–'}${t.price?` = US$${Math.round(t.shares*t.price).toLocaleString()}`:''}
+      <div class="meta">traded ${esc(t.date)} · filed ${esc(t.filed)} · holds ${t.after.toLocaleString()} after · <a href="${t.link}" target="_blank">filing</a></div></li>`).join('')}</ul>
+      <div class="links"><a href="${d.moreUrl}" target="_blank">All SEC filings</a></div>`;
+  }
+  const dn=d.directorNotices.length?d.directorNotices:[];
+  return `${dn.length?`<div class="meta" style="margin-bottom:4px">Director / substantial-holder notices</div><ul class="list">${dn.map(a=>`<li><a href="${a.link}" target="_blank">${esc(a.headline)}</a><div class="meta">${a.time?new Date(a.time).toLocaleDateString():''} · ${ago(a.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No director-interest notices in the latest ASX announcements.</div>'}
+    <div class="meta" style="margin:10px 0 4px">Latest ASX announcements</div>
+    <ul class="list" style="max-height:220px">${d.announcements.map(a=>`<li>${a.sensitive?'<span class="tag ps">PRICE SENSITIVE</span>':''}<a href="${a.link}" target="_blank">${esc(a.headline)}</a><div class="meta">${ago(a.time)}</div></li>`).join('')}</ul>
+    <div class="links"><a href="${d.moreUrl}" target="_blank">ASX company page</a></div>`;
+}
+function newsHTML(d){ return d.items.length?`<ul class="list">${d.items.map(n=>`<li><a href="${n.link}" target="_blank" rel="noopener">${esc(n.title)}</a><div class="meta">${esc(n.source)} · ${ago(n.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No news in the last 30 days.</div>'; }
+function chatHTML(s,d){ return d.messages.length?`<div class="meta" style="margin-bottom:4px">${d.watchers?d.watchers.toLocaleString()+' watching on Stocktwits · ':''}opinions, not facts</div><ul class="list stwrap">${d.messages.map(m=>`<li>${m.sentiment?`<span class="tag ${m.sentiment==='Bullish'?'bull':'bear'}">${esc(m.sentiment)}</span>`:''}${esc(m.body)}<div class="meta">@${esc(m.user)} · ${ago(m.time)}</div></li>`).join('')}</ul>`:'<div class="meta">No recent posts.</div>'; }
+
+async function loadPanels(){
+  await Promise.all(STOCKS.flatMap(s=>[
+    api('/api/insiders?sym='+s.key).then(d=>$('#in-'+s.key).innerHTML=insiderHTML(s,d)).catch(e=>$('#in-'+s.key).innerHTML=`<div class="err">Feed unavailable (${esc(e.message)}). Use the links above.</div>`),
+    api('/api/news?sym='+s.key).then(d=>$('#nw-'+s.key).innerHTML=newsHTML(d)).catch(e=>$('#nw-'+s.key).innerHTML=`<div class="err">News unavailable (${esc(e.message)})</div>`),
+    api('/api/chatter?sym='+s.key).then(d=>$('#ct-'+s.key).innerHTML=chatHTML(s,d)).catch(e=>$('#ct-'+s.key).innerHTML=`<div class="err">Chatter unavailable (${esc(e.message)}). Try the forum links on the price card.</div>`),
+  ]));
+}
+async function loadAll(){ $('#updated').textContent='Updating…'; await Promise.all([loadQuotes(), loadPanels()]); $('#updated').textContent='Updated '+new Date().toLocaleTimeString()+' · auto-refreshes every 2 minutes'; }
+$('#refresh').onclick=loadAll;
+loadAll(); setInterval(loadAll, 120000);
+</script>
+</body>
+</html>
