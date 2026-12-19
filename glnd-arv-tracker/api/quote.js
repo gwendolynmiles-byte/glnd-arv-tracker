@@ -10,7 +10,7 @@ const RANGES = {
 module.exports = async (req, res) => {
   const sym = String(req.query.sym || '').toUpperCase();
   const range = RANGES[req.query.range] ? req.query.range : '5d';
-  if (!['GLND', 'ARV.AX'].includes(sym)) {
+  if (!['GLND', 'ARV.AX', 'USDCAD=X', 'AUDCAD=X'].includes(sym)) {
     res.status(400).json({ error: 'unknown symbol' });
     return;
   }
