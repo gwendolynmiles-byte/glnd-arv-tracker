@@ -45,6 +45,9 @@
   .links a{color:var(--a);margin-right:12px}
   .stwrap{font-size:14px}
   footer{color:var(--mute);font-size:12px;padding:20px;text-align:center}
+  .tabs{display:flex;gap:8px;margin:16px 0}
+  .tabs button{font-weight:650;padding:8px 20px}
+  .pane{display:none}.pane.on{display:block}
 </style>
 </head>
 <body>
@@ -56,22 +59,22 @@
   <div style="display:flex;gap:10px;align-items:center"><div class="ranges" id="cmpRanges"></div><button id="refresh">Refresh now</button></div>
 </header>
 <main>
-  <div class="grid" id="quotes"></div>
-
+  
   <div class="card section">
     <h2>Side by side: % change over the selected range</h2>
     <div class="chartbox" style="height:260px"><canvas id="cmp"></canvas></div>
     <div class="meta">Both stocks start at 0% so you can compare how each moved, even though one is in US dollars and one is in Australian cents.</div>
   </div>
 
-  <div class="grid section" id="panels"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="stocks"></div>
 </main>
 <footer>Data from Yahoo Finance, SEC EDGAR, ASX, Google News and Stocktwits. Prices may be delayed. Information only, not financial advice.</footer>
 
 <script>
 const STOCKS = [
   { key:'GLND', yahoo:'GLND',   name:'Greenland Energy (Nasdaq: GLND)', color:'#5aa9ff', cur:'US$',
-    links:[['Yahoo','https://finance.yahoo.com/quote/GLND'],['SEC filings','https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=2093507&type=4'],['Stocktwits','https://stocktwits.com/symbol/GLND'],['Reddit','https://www.reddit.com/search/?q=GLND']] },
+    links:[['Yahoo','https://finance.yahoo.com/quote/GLND'],['SEC filings','https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=2093507&type=4'],['Stocktwits','https://stocktwits.com/symbol/GLND']] },
   { key:'ARV',  yahoo:'ARV.AX', name:'Artemis Resources (ASX: ARV)',    color:'#f0b04a', cur:'A$',
     links:[['Yahoo','https://finance.yahoo.com/quote/ARV.AX'],['ASX page','https://www.asx.com.au/markets/trade-our-cash-market/overview/equities/ARV'],['HotCopper forum','https://hotcopper.com.au/asx/arv/'],['Stocktwits','https://stocktwits.com/symbol/ARTTF']] },
 ];
@@ -86,21 +89,29 @@ const fmtN = (v) => v==null ? '–' : v>=1e6 ? (v/1e6).toFixed(2)+'M' : v>=1e3 ?
 async function api(path){ const r = await fetch(path); const j = await r.json(); if(!r.ok||j.error) throw new Error(j.error||r.status); return j; }
 
 // layout
-$('#quotes').innerHTML = STOCKS.map(s=>`
-  <div class="card" id="q-${s.key}">
-    <div class="tick"><div class="name"><span class="dot" style="background:${s.color}"></span>${s.name}</div><div class="meta" id="mt-${s.key}"></div></div>
-    <div class="tick"><div class="price" id="p-${s.key}">–</div><div class="chg" id="c-${s.key}"></div></div>
-    <div class="stats" id="st-${s.key}"></div>
-    <div class="chartbox"><canvas id="ch-${s.key}"></canvas></div>
-    <div class="links">${s.links.map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}</div>
+$('#tabs').innerHTML = STOCKS.map((s,i)=>`<button data-k="${s.key}" class="${i===0?'on':''}"><span class="dot" style="background:${s.color}"></span>${s.key}</button>`).join('');
+
+$('#stocks').innerHTML = STOCKS.map((s,i)=>`
+  <div class="pane ${i===0?'on':''}" id="pane-${s.key}">
+    <div class="card" id="q-${s.key}">
+      <div class="tick"><div class="name"><span class="dot" style="background:${s.color}"></span>${s.name}</div><div class="meta" id="mt-${s.key}"></div></div>
+      <div class="tick"><div class="price" id="p-${s.key}">–</div><div class="chg" id="c-${s.key}"></div></div>
+      <div class="stats" id="st-${s.key}"></div>
+      <div class="chartbox"><canvas id="ch-${s.key}"></canvas></div>
+      <div class="links">${s.links.map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}</div>
+    </div>
+    <div class="grid section">
+      <div class="card"><h2>Buys & sells</h2><div id="in-${s.key}">Loading…</div></div>
+      <div class="card"><h2>Latest news</h2><div id="nw-${s.key}">Loading…</div></div>
+    </div>
+    <div class="card section"><h2>Message board chatter</h2><div id="ct-${s.key}">Loading…</div></div>
   </div>`).join('');
 
-$('#panels').innerHTML = STOCKS.map(s=>`
-  <div>
-    <div class="card"><h2><span class="dot" style="background:${s.color}"></span>${s.key} · Buys & sells</h2><div id="in-${s.key}">Loading…</div></div>
-    <div class="card section"><h2>${s.key} · Latest news</h2><div id="nw-${s.key}">Loading…</div></div>
-    <div class="card section"><h2>${s.key} · Message board chatter</h2><div id="ct-${s.key}">Loading…</div></div>
-  </div>`).join('');
+$('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  $('#tabs').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+b.dataset.k));
+  Object.values(charts).forEach(c=>c.resize());
+});
 
 function rangeButtons(el){
   el.innerHTML = RANGES.map(r=>`<button data-r="${r[0]}" class="${r[0]===range?'on':''}">${r[1]}</button>`).join('');
