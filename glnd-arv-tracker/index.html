@@ -95,8 +95,8 @@
 const STOCKS = [
   { key:'GLND', yahoo:'GLND',   name:'Greenland Energy (Nasdaq: GLND)', color:'#5aa9ff', cur:'US$', fx:'USDCAD=X',
     links:[['Yahoo','https://finance.yahoo.com/quote/GLND'],['SEC filings','https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=2093507&type=4'],['Stocktwits','https://stocktwits.com/symbol/GLND']] },
-  { key:'ARV',  yahoo:'ARV.AX', name:'Artemis Resources (ASX: ARV)',    color:'#f0b04a', cur:'A$', fx:'AUDCAD=X',
-    links:[['Yahoo','https://finance.yahoo.com/quote/ARV.AX'],['ASX page','https://www.asx.com.au/markets/trade-our-cash-market/overview/equities/ARV'],['HotCopper forum','https://hotcopper.com.au/asx/arv/'],['Stocktwits','https://stocktwits.com/symbol/ARTTF']] },
+  { key:'ARV',  yahoo:'ARV.AX', name:'Artemis Resources (ASX: ARV)',    color:'#f0b04a', cur:'A$', fx:'AUDCAD=X', noChat:true,
+    links:[['Yahoo','https://finance.yahoo.com/quote/ARV.AX'],['ASX page','https://www.asx.com.au/markets/trade-our-cash-market/overview/equities/ARV'],['HotCopper forum','https://hotcopper.com.au/asx/arv/'],['Stockhouse board','https://stockhouse.com/companies/bullboard?symbol=arttf']] },
 ];
 const RANGES = [['1d','1D'],['5d','5D'],['1mo','1M'],['6mo','6M'],['1y','1Y']];
 let range = '5d';
@@ -328,11 +328,15 @@ function renderTimeline(k){
 }
 function panelDone(k){ renderTimeline(k); redrawMarkers(k); }
 
+function boardHTML(s){
+  const links = s.links.filter(l=>/board|forum/i.test(l[0])).map(l=>`<a href="${l[1]}" target="_blank" rel="noopener">${l[0]}</a>`).join('');
+  return `<div class="meta">Live posts can't be pulled into this page for ${s.key}: the Stockhouse bullboard blocks outside sites, and there is no Stocktwits feed for it. Read the boards directly:</div><div class="links" style="margin-top:8px;font-size:15px">${links}</div>`;
+}
 async function loadPanels(){
   await Promise.all(STOCKS.flatMap(s=>{ const k=s.key; return [
     api('/api/insiders?sym='+k).then(d=>{ panelData[k].trades=d.trades||[]; panelData[k].ann=d.announcements||[]; panelData[k].notices=d.directorNotices||[]; $('#in-'+k).innerHTML=insiderHTML(s,d); panelDone(k); }).catch(e=>$('#in-'+k).innerHTML=`<div class="err">Feed unavailable (${esc(e.message)}). Use the links on the price card.</div>`),
     api('/api/news?sym='+k).then(d=>{ panelData[k].news=d.items||[]; $('#nw-'+k).innerHTML=newsHTML(d); panelDone(k); }).catch(e=>$('#nw-'+k).innerHTML=`<div class="err">News unavailable (${esc(e.message)})</div>`),
-    api('/api/chatter?sym='+k).then(d=>$('#ct-'+k).innerHTML=chatHTML(s,d)).catch(e=>$('#ct-'+k).innerHTML=`<div class="err">Chatter unavailable (${esc(e.message)}). Try the forum links on the price card.</div>`),
+    (s.noChat ? Promise.reject(new Error('board-only')) : api('/api/chatter?sym='+k)).then(d=>$('#ct-'+k).innerHTML=chatHTML(s,d)).catch(e=>$('#ct-'+k).innerHTML = s.noChat ? boardHTML(s) : `<div class="err">Chatter unavailable (${esc(e.message)}).</div>`),
   ]; }));
 }
 async function loadAll(){ $('#updated').textContent='Updating…'; await Promise.all([loadQuotes(), loadPanels()]); $('#updated').textContent='Updated '+new Date().toLocaleTimeString()+' · auto-refreshes every 2 minutes'; }
