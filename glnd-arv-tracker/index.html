@@ -76,11 +76,9 @@
     <h1>GLND + ARV Tracker</h1>
     <div class="sub" id="updated">Loading…</div>
   </div>
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button id="notif" style="display:none">🔔 Allow pop-up alerts</button><div class="ranges" id="cmpRanges"></div><button id="refresh">Refresh now</button></div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div class="ranges" id="cmpRanges"></div><button id="refresh">Refresh now</button></div>
 </header>
 <main>
-  <div id="alerts"></div>
-
   <div class="card section">
     <h2>Side by side: % change over the selected range</h2>
     <div class="chartbox" style="height:260px"><canvas id="cmp"></canvas></div>
@@ -91,7 +89,7 @@
   <div id="stocks"></div>
 </main>
 <div id="tip"></div>
-<footer>Data from Yahoo Finance, SEC EDGAR, ASX, Google News and Stocktwits. Prices may be delayed. Information only, not financial advice.<br>Your positions, alerts, notes and key dates are saved in this browser only (not shared between devices).</footer>
+<footer>Data from Yahoo Finance, SEC EDGAR, ASX, Google News and Stocktwits. Prices may be delayed. Information only, not financial advice.<br>Your positions are saved in this browser only (not shared between devices).</footer>
 
 <script>
 const STOCKS = [
@@ -146,31 +144,11 @@ $('#stocks').innerHTML = STOCKS.map((s,i)=>`
           <div style="margin-top:10px"><button id="sv-${s.key}">Save position</button><span class="saved" id="svm-${s.key}"></span></div>
           <div class="pl" id="pl-${s.key}"></div>
         </div>
-        <div class="card">
-          <h2>Price alerts</h2>
-          <div class="row2">
-            <div><label class="f" for="ab-${s.key}">Tell me if it goes ABOVE (${s.cur})</label><input id="ab-${s.key}" inputmode="decimal" placeholder="none"></div>
-            <div><label class="f" for="be-${s.key}">Tell me if it goes BELOW (${s.cur})</label><input id="be-${s.key}" inputmode="decimal" placeholder="none"></div>
-          </div>
-          <div style="margin-top:10px"><button id="sa-${s.key}">Save alerts</button><span class="saved" id="sam-${s.key}"></span></div>
-          <div class="meta" style="margin-top:6px">Alerts are checked each time the page refreshes, so keep this page open to get them.</div>
-        </div>
       </div>
     </div>
 
-    <div class="cols section">
+    <div class="section">
       <div class="card"><h2>Timeline: everything, newest first</h2><div id="tl-${s.key}"><div class="meta">Loading…</div></div></div>
-      <div class="stack">
-        <div class="card">
-          <h2>Key dates</h2>
-          <div class="rowd"><input type="date" id="kd-${s.key}" aria-label="Date"><input id="kl-${s.key}" placeholder="What happens? e.g. Merger vote" aria-label="Label"><button id="ka-${s.key}">Add</button></div>
-          <ul class="list" id="kdl-${s.key}" style="margin-top:8px;max-height:220px"></ul>
-        </div>
-        <div class="card">
-          <h2>My notes <span class="saved" id="ntm-${s.key}"></span></h2>
-          <textarea id="nt-${s.key}" rows="5" placeholder="Why I own it, what I'm watching, my plan…"></textarea>
-        </div>
-      </div>
     </div>
 
     <div class="grid section">
@@ -209,56 +187,14 @@ function renderPL(k){
 STOCKS.forEach(s=>{
   const k=s.key, d=st(k);
   $('#sh-'+k).value = d.shares ?? ''; $('#co-'+k).value = d.cost ?? '';
-  $('#ab-'+k).value = d.above ?? ''; $('#be-'+k).value = d.below ?? '';
-  $('#nt-'+k).value = d.notes ?? '';
   const dirty = ()=>{ flash('svm-'+k,'not saved yet',true); renderPL(k); };
   $('#sh-'+k).oninput = dirty; $('#co-'+k).oninput = dirty;
   const savePos = ()=>{ d.shares = num($('#sh-'+k).value) || null; d.cost = num($('#co-'+k).value) || null; flash('svm-'+k, save()?'Saved ✓':'Could not save in this browser', !storageOK()); renderPL(k); };
   $('#sv-'+k).onclick = savePos;
   [$('#sh-'+k), $('#co-'+k)].forEach(i=>i.onkeydown=(e)=>{ if(e.key==='Enter') savePos(); });
-  const markAl = ()=>flash('sam-'+k,'not saved yet',true);
-  $('#ab-'+k).oninput = markAl; $('#be-'+k).oninput = markAl;
-  $('#sa-'+k).onclick = ()=>{ d.above = num($('#ab-'+k).value) || null; d.below = num($('#be-'+k).value) || null; d.firedAbove = false; d.firedBelow = false; flash('sam-'+k, save()?'Saved ✓':'Could not save in this browser', !storageOK()); checkAlerts(k); };
-  let nt; $('#nt-'+k).oninput = ()=>{ flash('ntm-'+k,'…'); clearTimeout(nt); nt=setTimeout(()=>{ d.notes = $('#nt-'+k).value; flash('ntm-'+k, save()?'Saved ✓':'Could not save', false); },500); };
-  const addDate = ()=>{ const dv=$('#kd-'+k).value, lb=$('#kl-'+k).value.trim(); if(!dv||!lb) return; d.dates.push({d:dv,l:lb}); save(); $('#kd-'+k).value=''; $('#kl-'+k).value=''; renderDates(k); };
-  $('#ka-'+k).onclick = addDate; $('#kl-'+k).onkeydown=(e)=>{ if(e.key==='Enter') addDate(); };
-  renderPL(k); renderDates(k);
+  renderPL(k);
 });
 function storageOK(){ try { localStorage.setItem('tracker.test','1'); localStorage.removeItem('tracker.test'); return true; } catch(e) { return false; } }
-
-// ---------- key dates ----------
-function renderDates(k){
-  const d = st(k), today = new Date(); today.setHours(0,0,0,0);
-  const items = d.dates.map((x,i)=>({x,i,days:Math.round((new Date(x.d+'T00:00:00')-today)/864e5)})).sort((a,b)=>a.x.d.localeCompare(b.x.d));
-  $('#kdl-'+k).innerHTML = items.length ? items.map(o=>{
-    const when = o.days===0?'today':o.days>0?'in '+o.days+' day'+(o.days===1?'':'s'):Math.abs(o.days)+' day'+(o.days===-1?'':'s')+' ago';
-    return `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center${o.days<0?';opacity:.55':''}"><div><b>${esc(o.x.l)}</b><div class="meta">${esc(o.x.d)} · ${when}</div></div><button class="x" data-i="${o.i}" title="Remove">×</button></li>`;
-  }).join('') : '<li class="meta">No dates yet. Add things like a merger vote, earnings or a drill result date.</li>';
-  $('#kdl-'+k).querySelectorAll('button.x').forEach(b=>b.onclick=()=>{ d.dates.splice(+b.dataset.i,1); save(); renderDates(k); });
-}
-
-// ---------- price alerts ----------
-const banners = [];
-let actx = null;
-document.addEventListener('click', ()=>{ try{ actx = actx || new (window.AudioContext||window.webkitAudioContext)(); if(actx.state==='suspended') actx.resume(); }catch(e){} });
-function beep(){ try{ if(!actx) return; const o=actx.createOscillator(), g=actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value=880; g.gain.value=.15; o.start(); o.stop(actx.currentTime+.4); }catch(e){} }
-function renderBanners(){
-  $('#alerts').innerHTML = banners.map((b,i)=>`<div class="banner"><span>🔔 ${esc(b)}</span><button data-i="${i}">Dismiss</button></div>`).join('');
-  $('#alerts').querySelectorAll('button').forEach(b=>b.onclick=()=>{ banners.splice(+b.dataset.i,1); renderBanners(); });
-  document.title = banners.length ? '🔔 '+banners[0]+' · GLND + ARV' : 'GLND + ARV Tracker';
-}
-function fire(s, dir, level, price){
-  const msg = `${s.key} is ${dir} ${money(s.cur,level)} (now ${money(s.cur,price)})`;
-  banners.unshift(msg); renderBanners(); beep();
-  try{ if('Notification' in window && Notification.permission==='granted') new Notification('Stock alert', {body:msg}); }catch(e){}
-}
-function checkAlerts(k){
-  const s = STOCKS.find(x=>x.key===k), q = quoteData[k], d = st(k);
-  if(!q || q.price==null) return;
-  if(d.above>0){ if(q.price>=d.above){ if(!d.firedAbove){ d.firedAbove=true; save(); fire(s,'above',d.above,q.price); } } else if(d.firedAbove){ d.firedAbove=false; save(); } }
-  if(d.below>0){ if(q.price<=d.below){ if(!d.firedBelow){ d.firedBelow=true; save(); fire(s,'below',d.below,q.price); } } else if(d.firedBelow){ d.firedBelow=false; save(); } }
-}
-(function(){ const b=$('#notif'); if(!('Notification' in window) || Notification.permission!=='default') return; b.style.display=''; b.onclick=()=>Notification.requestPermission().then(()=>{ b.style.display='none'; }); })();
 
 // ---------- chart + markers ----------
 function markersFor(k){
@@ -333,7 +269,7 @@ async function loadQuotes(){
       const volCell = fmtN(q.volume) + (ratio ? ` <span class="tag ${ratio>=2?'ps':'idle'}" style="margin:0">${ratio.toFixed(1)}× avg${ratio>=2?' · spike':''}</span>` : '');
       $('#st-'+k).innerHTML = [['Day high',fmtP(q.dayHigh)],['Day low',fmtP(q.dayLow)],['Volume',volCell],['52-wk range',fmtP(q.low52)+' – '+fmtP(q.high52)]].map(x=>`<div>${x[0]}<b>${x[1]}</b></div>`).join('');
       lineChart('ch-'+k, q.points.map(p=>label(p.t)), [{ data:q.points.map(p=>p.c), borderColor:s.color, backgroundColor:s.color+'22', fill:true }], {yfmt:v=>fmtP(v), mark:true});
-      renderPL(k); checkAlerts(k);
+      renderPL(k);
     }catch(e){ $('#p-'+s.key).textContent='–'; $('#st-'+s.key).innerHTML=`<div class="err" style="grid-column:1/-1">Price feed unavailable: ${esc(e.message)}</div>`; }
   }));
   drawCompare();
